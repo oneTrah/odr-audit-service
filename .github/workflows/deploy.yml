@@ -1,0 +1,33 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to VPS
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            cd /opt/oneTrah/odr-audit-service
+            git pull origin main
+            ./gradlew bootJar
+            # Find and kill the old process on the correct port
+            PID=$(lsof -ti :8085)
+            if [ -n "$PID" ]; then kill -9 $PID; fi
+            sleep 2
+            source /opt/oneTrah/odr-infrastructure/.env
+            SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/onetrah?currentSchema=audit" SPRING_DATASOURCE_USERNAME=$POSTGRES_USER SPRING_DATASOURCE_PASSWORD=$POSTGRES_PASSWORD SERVER_PORT=8085 java -jar build/libs/*.jar > /tmp/odr-audit-service.log 2>&1 &
+            sleep 30
+            if curl -s -o /dev/null -w "%{http_code}" http://localhost:8085 | grep -q "[2345]"; then
+              echo "Service started successfully on port 8085"
+            else
+              echo "WARNING: Service may not have started"
+              tail -20 /tmp/odr-audit-service.log
+            fi
